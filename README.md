@@ -12,6 +12,7 @@ Then say: "Use vidscribe on my_recording.mov and tell me what I did." On first u
 ## How it works
 - Speech is cut at pauses. Each piece runs through two models: ivrit-ai Whisper large-v3 turbo (Hebrew) and Whisper large-v3 (English).
 - The Hebrew text is marked unless the English model scores clearly better. Both texts are always kept, with a time for every word.
+- `--cpu`: run on CPU only (no GPU/Metal), e.g. when the GPU is busy. Slower.
 - One frame every 5 seconds (`--step`). Stutters are kept (`--no-keep-stutters` to clean them).
 - Output: `<video>_vidscribe/bundle.md` (each frame with the words said in that window), `transcript.json`, `frames/`.
 

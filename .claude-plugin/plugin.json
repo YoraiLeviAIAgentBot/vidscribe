@@ -1,6 +1,6 @@
 {
   "name": "vidscribe",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Turn a screen video with Hebrew, English or mixed speech into word-timed text and screen frames that Claude reads. Local whisper.cpp, two models per speech piece.",
   "author": {
     "name": "YoraiLeviAIAgentBot",

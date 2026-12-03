@@ -127,8 +127,8 @@ def duration_of(wav):
     return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
 
 
-def transcribe(wb, model, lang, wav, prefix, prompt=None):
-    cmd = [wb, "-m", model, "-l", lang, "-f", wav, "-ojf", "-of", prefix, "-nf", "-sns", "-nth", "0.6", "-np"]
+def transcribe(wb, model, lang, wav, prefix, prompt=None, cpu=False):
+    cmd = [wb, "-m", model, "-l", lang, "-f", wav, "-ojf", "-of", prefix, "-nf", "-sns", "-nth", "0.6", "-np"] + (["-ng"] if cpu else [])  # --cpu: whisper.cpp -ng (no GPU/Metal)
     if prompt:
         cmd += ["--prompt", prompt]
     r = run(cmd)
@@ -169,7 +169,7 @@ def tone_from_result(res):
     return {"label": top[0]["label"], "score": top[0]["score"], "top3": top}
 
 
-def load_emotion(models_dir, model=EMO_MODEL):
+def load_emotion(models_dir, model=EMO_MODEL, cpu=False):
     """Heavy import happens here only. Returns f(wav_path) -> tone dict. Model files are kept in <models_dir>/emotion (ModelScope cache redirected there)."""
     cache = os.path.join(models_dir, "emotion")
     os.makedirs(cache, exist_ok=True)
@@ -178,7 +178,7 @@ def load_emotion(models_dir, model=EMO_MODEL):
         from funasr import AutoModel
     except ImportError:
         die(f"--emotion needs the optional emotion layer. Run: {EMO_INSTALL}")
-    m = AutoModel(model=model, disable_update=True)
+    m = AutoModel(model=model, disable_update=True, **({"device": "cpu"} if cpu else {}))
     return lambda wav: tone_from_result(m.generate(wav, granularity="utterance", extract_embedding=False))
 
 
@@ -224,6 +224,7 @@ def main(argv=None):
     ap.add_argument("--step", type=float, default=5.0, help="seconds between frames")
     ap.add_argument("--keep-stutters", action=argparse.BooleanOptionalAction, default=True, help="do not collapse repeated words (default on)")
     ap.add_argument("--models-dir", default=default_models_dir(), help="folder with the two model files (default: $VIDSCRIBE_MODELS, else a lasting app-data folder: macOS ~/Library/Application Support/vidscribe/models, Linux ~/.local/share/vidscribe/models)")
+    ap.add_argument("--cpu", action="store_true", help="CPU only: no GPU/Metal for whisper.cpp (-ng) or the emotion model")
     ap.add_argument("--he-model", default="ivrit-turbo.bin")
     ap.add_argument("--en-model", default="large-v3.bin")
     ap.add_argument("--whisper-bin")
@@ -237,7 +238,7 @@ def main(argv=None):
     if not shutil.which("ffmpeg"):
         die("ffmpeg not found. Run: brew install ffmpeg")
     wb = find_whisper(a.whisper_bin)
-    emo = load_emotion(a.models_dir) if a.emotion else None
+    emo = load_emotion(a.models_dir, cpu=a.cpu) if a.emotion else None
     mh, me = os.path.join(a.models_dir, a.he_model), os.path.join(a.models_dir, a.en_model)
     for m in (mh, me):
         if not os.path.isfile(m):
@@ -255,8 +256,8 @@ def main(argv=None):
     for i, (s, e) in enumerate(pcs):
         pw = os.path.join(out, "pieces", f"p{i:04d}.wav")
         run(["ffmpeg", "-y", "-ss", str(s), "-t", str(e - s), "-i", wav, "-c:a", "pcm_s16le", pw])
-        en = parse_whisper(transcribe(wb, me, "en", pw, pw[:-4] + "_en", a.prompt), s)
-        he = parse_whisper(transcribe(wb, mh, "he", pw, pw[:-4] + "_he", a.prompt), s)
+        en = parse_whisper(transcribe(wb, me, "en", pw, pw[:-4] + "_en", a.prompt, a.cpu), s)
+        he = parse_whisper(transcribe(wb, mh, "he", pw, pw[:-4] + "_he", a.prompt, a.cpu), s)
         ch, why = pick(en, he, a.margin)
         pieces.append({"start": s, "end": e, "chosen": ch, "why": why,
                        "text": {"en": clean(en["text"], a.keep_stutters), "he": clean(he["text"], a.keep_stutters)},
