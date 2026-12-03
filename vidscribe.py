@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""vidscribe: screen video -> frames + two timed transcripts (Hebrew model, English model) for Claude Code.
+Python 3 stdlib only. Needs ffmpeg and whisper.cpp (whisper-cli). See README.md."""
+import argparse, json, math, os, re, shutil, subprocess, sys
+
+MARGIN = 0.3  # Hebrew wins when its avg logprob beats English by this much
+HALLUCINATIONS = re.compile(r"(thank(s| you) for watching|subscribe|subtitles? by|amara\.org|תודה שצפיתם|כתוביות)", re.I)
+
+
+def die(msg):
+    sys.exit("vidscribe: " + msg)
+
+
+def run(cmd, **kw):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    except FileNotFoundError:
+        die(f"program not found: {cmd[0]}. Install it (see README.md).")
+
+
+def avg_lp(d):
+    """Port of avg_lp in our call code (stt.py): duration-weighted mean avg_logprob of segments (-9 when none).
+    whisper-cli JSON has no avg_logprob per segment, so parse_whisper uses the mean log(p) of the real tokens."""
+    segs = d.get("segments") or []
+    if not segs:
+        return -9.0
+    w = [max(0.01, float(s.get("end", 0)) - float(s.get("start", 0))) for s in segs]
+    return sum(float(s.get("avg_logprob", -9)) * k for s, k in zip(segs, w)) / sum(w)
+
+
+def is_loop(text):
+    """Port of is_loop in our call code (stt.py): 8+ words with under 35% distinct words is a repetition loop."""
+    w = re.findall(r"\w+", text or "")
+    return len(w) >= 8 and len(set(w)) / len(w) < 0.35
+
+
+HEB = re.compile(r"[\u0590-\u05FF]")
+SAME_MARGIN = 0.02
+
+
+def pick(en, he, margin=SAME_MARGIN):
+    """Adapted from ShortTurnDualPass.run (stt.py). Our call code needs ivrit to beat small-en by 0.3 (its scale, tuned
+    for short turns). Here the score is the mean token log(p) of whisper-cli, and a real test showed the ivrit model
+    reads Hebrew AND English correctly while the English model drops Hebrew. So: HE wins when its score is within
+    `margin` of EN (he >= en - margin), or when HE has Hebrew letters and EN has none (never lose Hebrew text).
+    Same loop guard as the source: a looped or empty HE text never wins. Returns (model, why)."""
+    le, lh = avg_lp(en), avg_lp(he)
+    th, te = (he.get("text") or "").strip(), (en.get("text") or "").strip()
+    note = f"logprob en {le:.2f} he {lh:.2f}"
+    if is_loop(th) or not th:
+        return "en", note + " (he looped or empty)"
+    if lh >= le - margin:
+        return "he", note
+    if HEB.search(th) and not HEB.search(te):
+        return "he", note + " (Hebrew letters only in he)"
+    return "en", note
+
+
+def clean(text, keep_stutters=True):
+    """Hallucination filter (from clean_transcript in our call code). Repeats are collapsed only when keep_stutters is off."""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    if len(t) < 2 or HALLUCINATIONS.search(t):
+        return ""
+    if not keep_stutters:
+        t = re.sub(r"\b(\S+)(\s+\1\b){2,}", r"\1", t, flags=re.I)
+    return t
+
+
+def make_pieces(silences, duration, lo=2.0, hi=30.0):
+    """Cut at the middle of each pause. Every piece is lo..hi seconds: a pause is skipped when it would leave
+    a piece shorter than lo; with no usable pause a piece is cut hard at hi. silences = [(start, end)]."""
+    cuts = sorted((a + b) / 2 for a, b in silences)
+    out, start = [], 0.0
+    while duration - start > hi or any(start + lo <= c <= duration - lo for c in cuts):
+        c = next((x for x in cuts if start + lo <= x <= min(start + hi, duration - lo)), None)
+        if c is None:
+            if duration - start <= hi:
+                break
+            c = start + hi
+        out.append((start, c))
+        start = c
+    if out and duration - start < lo:
+        out[-1] = (out[-1][0], duration)
+    else:
+        out.append((start, duration))
+    return [(round(a, 3), round(b, 3)) for a, b in out]
+
+
+def parse_whisper(j, offset=0.0):
+    """whisper-cli -ojf JSON -> {'text', 'segments': [{start,end,avg_logprob,text}], 'tokens': [...]} with absolute times."""
+    segs, toks, texts = [], [], []
+    for s in j.get("transcription", []):
+        o = s.get("offsets", {})
+        lps = []
+        for t in s.get("tokens", []):
+            tx = t.get("text", "")
+            if tx.startswith("[_"):
+                continue
+            lps.append(math.log(max(float(t.get("p", 1e-9)), 1e-9)))
+            to = t.get("offsets", {})
+            toks.append({"t0": round(offset + to.get("from", 0) / 1000, 3), "t1": round(offset + to.get("to", 0) / 1000, 3), "text": tx, "p": round(float(t.get("p", 0)), 3)})
+        texts.append(s.get("text", ""))
+        segs.append({"start": o.get("from", 0) / 1000, "end": o.get("to", 0) / 1000, "avg_logprob": sum(lps) / len(lps) if lps else -9, "text": s.get("text", "")})
+    return {"text": "".join(texts).strip(), "segments": segs, "tokens": toks}
+
+
+def find_whisper(given):
+    for n in ([given] if given else ["whisper-cli", "whisper-cpp"]):
+        p = shutil.which(n)
+        if p:
+            return p
+    die("whisper.cpp not found (looked for whisper-cli, whisper-cpp). Run: brew install whisper.cpp")
+
+
+def detect_silences(wav, noise_db, min_s):
+    r = run(["ffmpeg", "-hide_banner", "-i", wav, "-af", f"silencedetect=noise={noise_db}dB:d={min_s}", "-f", "null", "-"])
+    starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", r.stderr)]
+    ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", r.stderr)]
+    return list(zip(starts, ends))
+
+
+def duration_of(wav):
+    r = run(["ffmpeg", "-hide_banner", "-i", wav])
+    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", r.stderr)
+    if not m:
+        die("cannot read audio duration")
+    return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
+
+
+def transcribe(wb, model, lang, wav, prefix, prompt=None):
+    cmd = [wb, "-m", model, "-l", lang, "-f", wav, "-ojf", "-of", prefix, "-nf", "-sns", "-nth", "0.6", "-np"]
+    if prompt:
+        cmd += ["--prompt", prompt]
+    r = run(cmd)
+    if r.returncode or not os.path.exists(prefix + ".json"):
+        die(f"whisper failed ({lang}): {(r.stderr or '')[-300:]}")
+    with open(prefix + ".json", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def mmss(s):
+    return f"{int(s // 60):02d}:{int(s % 60):02d}"
+
+
+def window_text(p, model, a, b, keep=True):
+    """Only the whole words of piece p (model) that start in [a, b) (word time = first token); falls back to the full text without tokens."""
+    full = p["text"][model]
+    toks = p.get("tokens", {}).get(model)
+    if not full or not toks:
+        return full
+    words = []  # whole words: a token starting with a space starts a new word; others join the previous one
+    for t in toks:
+        if words and not t["text"].startswith(" "):
+            words[-1][1] += t["text"]
+        else:
+            words.append([t["t0"], t["text"].strip()])
+    return clean(" ".join(w for t0, w in words if a <= t0 < b and w), keep)
+
+
+def build_bundle(pieces, frames, step, duration, keep=True):
+    """Markdown: per time window of `step` seconds: frame, then only the words spoken in that window
+    (chosen text marked by model, then the other model's text). The full piece text stays in transcript.json."""
+    L = ["# Screen video bundle", "", "Frames and two word-timed transcripts of the same speech.",
+         "[HE] = Hebrew model won this piece (English words may be wrong). [EN] = English model won (Hebrew may be wrong).",
+         "The speech may mix Hebrew and English. Both texts are shown. Build the true words from both and the screen. Mark guesses.", ""]
+    for i, fr in enumerate(frames):
+        a, b = i * step, min((i + 1) * step, duration)
+        L.append(f"## [{mmss(a)}-{mmss(b)}] frame: {fr}")
+        n = 0
+        for p in pieces:
+            if not (p["start"] < b and p["end"] > a):
+                continue
+            ch = p["chosen"]
+            other = "he" if ch == "en" else "en"
+            tc, to = window_text(p, ch, a, b, keep), window_text(p, other, a, b, keep)
+            if not tc and not to:
+                continue
+            n += 1
+            L.append(f"- [{ch.upper()}] {tc or '(no speech)'}")
+            L.append(f"  - other [{other.upper()}]: {to or '(empty)'}")
+        if not n:
+            L.append("- (no speech)")
+        L.append("")
+    return "\n".join(L)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("video")
+    ap.add_argument("--step", type=float, default=5.0, help="seconds between frames")
+    ap.add_argument("--keep-stutters", action=argparse.BooleanOptionalAction, default=True, help="do not collapse repeated words (default on)")
+    ap.add_argument("--models-dir", default=os.environ.get("VIDSCRIBE_MODELS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "models"), help="folder with the two model files (default: models/ next to this script, or $VIDSCRIBE_MODELS)")
+    ap.add_argument("--he-model", default="ivrit-turbo.bin")
+    ap.add_argument("--en-model", default="large-v3.bin")
+    ap.add_argument("--whisper-bin")
+    ap.add_argument("--out", help="output folder (default: <video name>_vidscribe next to the video)")
+    ap.add_argument("--prompt", help="product names and terms, helps spelling")
+    ap.add_argument("--margin", type=float, default=MARGIN)
+    a = ap.parse_args(argv)
+    if not os.path.isfile(a.video):
+        die(f"video not found: {a.video}")
+    if not shutil.which("ffmpeg"):
+        die("ffmpeg not found. Run: brew install ffmpeg")
+    wb = find_whisper(a.whisper_bin)
+    mh, me = os.path.join(a.models_dir, a.he_model), os.path.join(a.models_dir, a.en_model)
+    for m in (mh, me):
+        if not os.path.isfile(m):
+            die(f"model file missing: {m}. See README.md step 'download the models'.")
+    out = a.out or os.path.splitext(a.video)[0] + "_vidscribe"
+    os.makedirs(os.path.join(out, "pieces"), exist_ok=True)
+    os.makedirs(os.path.join(out, "frames"), exist_ok=True)
+    wav = os.path.join(out, "audio.wav")
+    r = run(["ffmpeg", "-y", "-i", a.video, "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav])
+    if r.returncode:
+        die("ffmpeg audio step failed: " + r.stderr[-300:])
+    dur = duration_of(wav)
+    pcs = make_pieces(detect_silences(wav, -35, 0.5), dur)
+    pieces = []
+    for i, (s, e) in enumerate(pcs):
+        pw = os.path.join(out, "pieces", f"p{i:04d}.wav")
+        run(["ffmpeg", "-y", "-ss", str(s), "-t", str(e - s), "-i", wav, "-c:a", "pcm_s16le", pw])
+        en = parse_whisper(transcribe(wb, me, "en", pw, pw[:-4] + "_en", a.prompt), s)
+        he = parse_whisper(transcribe(wb, mh, "he", pw, pw[:-4] + "_he", a.prompt), s)
+        ch, why = pick(en, he, a.margin)
+        pieces.append({"start": s, "end": e, "chosen": ch, "why": why,
+                       "text": {"en": clean(en["text"], a.keep_stutters), "he": clean(he["text"], a.keep_stutters)},
+                       "tokens": {"en": en["tokens"], "he": he["tokens"]}})
+        print(f"piece {i + 1}/{len(pcs)} {mmss(s)}-{mmss(e)} -> {ch}", file=sys.stderr)
+    r = run(["ffmpeg", "-y", "-i", a.video, "-vf", f"fps=1/{a.step},scale=1280:-2", "-q:v", "3", os.path.join(out, "frames", "f_%04d.jpg")])
+    if r.returncode:
+        die("ffmpeg frames step failed: " + r.stderr[-300:])
+    frames = sorted(os.path.join("frames", f) for f in os.listdir(os.path.join(out, "frames")) if f.endswith(".jpg"))
+    with open(os.path.join(out, "bundle.md"), "w", encoding="utf-8") as f:
+        f.write(build_bundle(pieces, frames, a.step, dur, a.keep_stutters))
+    with open(os.path.join(out, "transcript.json"), "w", encoding="utf-8") as f:
+        json.dump({"video": os.path.basename(a.video), "duration": dur, "step": a.step, "keep_stutters": a.keep_stutters, "pieces": pieces}, f, ensure_ascii=False, indent=1)
+    print(f"done: {os.path.join(out, 'bundle.md')}")
+
+
+if __name__ == "__main__":
+    main()
