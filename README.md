@@ -16,7 +16,7 @@ Then say: "Use vidscribe on my_recording.mov and tell me what I did." On first u
 - Output: `<video>_vidscribe/bundle.md` (each frame with the words said in that window), `transcript.json`, `frames/`.
 
 ## Without the plugin
-`python3 scripts/vidscribe.py my_recording.mov`. Models folder: `$VIDSCRIBE_MODELS`, else `~/.cache/vidscribe/models`, or `--models-dir`.
+`python3 scripts/vidscribe.py my_recording.mov`. Models folder: `$VIDSCRIBE_MODELS`, else macOS `~/Library/Application Support/vidscribe/models` (Linux `~/.local/share/vidscribe/models`), or `--models-dir`. Downloaded once, kept until you delete it.
 
 ## Status
 Tested on Linux with a real Hebrew + English clip; not yet on a Mac. Check the text by ear on your first recording.

@@ -184,12 +184,19 @@ def build_bundle(pieces, frames, step, duration, keep=True):
     return "\n".join(L)
 
 
+def default_models_dir():
+    """Lasting, findable place (never a cache folder the system may clear): $VIDSCRIBE_MODELS, else the OS app-data folder."""
+    if os.environ.get("VIDSCRIBE_MODELS"): return os.environ["VIDSCRIBE_MODELS"]
+    if sys.platform == "darwin": return os.path.expanduser("~/Library/Application Support/vidscribe/models")
+    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "vidscribe", "models")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("video")
     ap.add_argument("--step", type=float, default=5.0, help="seconds between frames")
     ap.add_argument("--keep-stutters", action=argparse.BooleanOptionalAction, default=True, help="do not collapse repeated words (default on)")
-    ap.add_argument("--models-dir", default=os.environ.get("VIDSCRIBE_MODELS") or os.path.join(os.path.expanduser("~"), ".cache", "vidscribe", "models"), help="folder with the two model files (default: $VIDSCRIBE_MODELS, else ~/.cache/vidscribe/models)")
+    ap.add_argument("--models-dir", default=default_models_dir(), help="folder with the two model files (default: $VIDSCRIBE_MODELS, else a lasting app-data folder: macOS ~/Library/Application Support/vidscribe/models, Linux ~/.local/share/vidscribe/models)")
     ap.add_argument("--he-model", default="ivrit-turbo.bin")
     ap.add_argument("--en-model", default="large-v3.bin")
     ap.add_argument("--whisper-bin")

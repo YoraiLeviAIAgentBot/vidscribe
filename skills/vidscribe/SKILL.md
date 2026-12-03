@@ -12,7 +12,7 @@ The user records the screen while talking and wants you to understand the speech
 1. Run: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/vidscribe.py" <video> --prompt "<product names and terms from the user>"`.
    - Add `--step 3` for more frames. Stutters are kept by default. Add `--no-keep-stutters` only if the user wants clean text.
    - If it says ffmpeg or whisper-cli is missing: ask the user, then run `brew install ffmpeg whisper-cpp`.
-   - If it says a model is missing: ask the user (about 4.7 GB), then download into `${VIDSCRIBE_MODELS:-$HOME/.cache/vidscribe/models}`:
+   - If it says a model is missing: ask the user (about 4.7 GB), then download into `${VIDSCRIBE_MODELS:-$HOME/Library/Application Support/vidscribe/models}` (Linux: `~/.local/share/vidscribe/models`; the error message prints the exact path):
      `curl -L -o ivrit-turbo.bin https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ggml/resolve/main/ggml-model.bin` and
      `curl -L -o large-v3.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin`.
 2. Read `<video name>_vidscribe/bundle.md`.
