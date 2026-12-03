@@ -1,6 +1,6 @@
 ---
 name: vidscribe
-description: Turn a screen recording with Hebrew, English or mixed speech into a bundle of timed text and screen frames. Use when the user gives a video file (.mov, .mp4) and wants to know exactly what was said and when, and what was on the screen.
+description: "Understand a screen recording with speech: what was said at each moment (word-timed text, Hebrew, English or mixed, stutters kept) and what was on screen (frames). Use this skill whenever the user gives or mentions a video file (.mov, .mp4, .webm, .mkv) of a screen, demo, walkthrough, bug repro, tutorial or meeting and wants to know what they or someone said or did in it, notes, timestamps, issues mentioned, captions, or docs written from it, even if they only say 'watch my recording' or write in Hebrew (הקלטה, סרטון, הקלטת מסך). Claude cannot watch video directly; this skill turns it into frames plus timed text locally. Not for audio-only files, editing or compressing video, or recording the screen."
 ---
 
 # vidscribe
