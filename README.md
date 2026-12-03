@@ -1,39 +1,24 @@
 # vidscribe
 
-Turns a screen video into text with times, plus screen frames. Claude Code reads the result.
-It runs on your Mac (Apple Silicon or Intel; Linux works too). Nothing is sent anywhere.
+A Claude Code plugin. It turns a screen recording with Hebrew, English or mixed speech into word-timed text plus screen frames, so Claude knows what was said at each moment and what was on screen. It runs locally with whisper.cpp. Nothing is uploaded.
 
-## One-time install (about 1.7 GB download)
-```sh
-brew install ffmpeg whisper.cpp
-git clone https://github.com/YoraiLeviAIAgentBot/vidscribe.git && cd vidscribe
-mkdir -p models
-curl -L -o models/ivrit-turbo.bin https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ggml/resolve/main/ggml-model.bin
-curl -L -o models/large-v3.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin
+## Install (Claude Code)
 ```
-Models go in `models/` next to the script. To keep them elsewhere, set `VIDSCRIBE_MODELS` or pass `--models-dir`.
-
-## Run
-```sh
-python3 vidscribe.py my_recording.mov --prompt "Product names: Figma, Linear"
+/plugin marketplace add YoraiLeviAIAgentBot/vidscribe
+/plugin install vidscribe@vidscribe
 ```
-It makes a folder `my_recording_vidscribe` with `bundle.md`, `transcript.json` and `frames/`.
+Then say: "Use vidscribe on my_recording.mov and tell me what I did." On first use Claude asks before it installs ffmpeg and whisper.cpp (Homebrew) and downloads the two models (about 4.7 GB).
 
-Options:
-- `--step 5`: seconds between frames.
-- `--no-keep-stutters`: collapse repeated words. Default keeps them.
-- `--models-dir`: where the two model files are.
-- `--whisper-bin`: path to whisper-cli if it is not found.
+## How it works
+- Speech is cut at pauses. Each piece runs through two models: ivrit-ai Whisper large-v3 turbo (Hebrew) and Whisper large-v3 (English).
+- The Hebrew text is marked unless the English model scores clearly better. Both texts are always kept, with a time for every word.
+- One frame every 5 seconds (`--step`). Stutters are kept (`--no-keep-stutters` to clean them).
+- Output: `<video>_vidscribe/bundle.md` (each frame with the words said in that window), `transcript.json`, `frames/`.
 
-## Use with Claude Code
-```sh
-mkdir -p ~/.claude/skills/vidscribe
-cp SKILL.md ~/.claude/skills/vidscribe/SKILL.md
-```
-Then tell Claude Code: "Use vidscribe on my_recording.mov and tell me what I did."
+## Without the plugin
+`python3 scripts/vidscribe.py my_recording.mov`. Models folder: `$VIDSCRIBE_MODELS`, else `~/.cache/vidscribe/models`, or `--models-dir`.
 
-## Notes
-- Each piece of speech (split at pauses) runs through both models. The Hebrew model is marked unless the English model scores clearly better. Hebrew text is never dropped; the other text is always shown.
-- Speed, measured on a 12-core CPU without a GPU: 8 seconds of audio took 57 s with the two models (126 s on a busy machine). A Mac with Metal should be faster. Not measured. Time your first 2-minute clip.
-- Check the text by ear on the first run. Not yet tested on a Mac.
-- Tests: `python3 test_vidscribe.py`.
+## Status
+Tested on Linux with a real Hebrew + English clip; not yet on a Mac. Check the text by ear on your first recording.
+
+Tests: `python3 tests/test_vidscribe.py`. License: MIT.

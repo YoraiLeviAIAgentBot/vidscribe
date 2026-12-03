@@ -189,7 +189,7 @@ def main(argv=None):
     ap.add_argument("video")
     ap.add_argument("--step", type=float, default=5.0, help="seconds between frames")
     ap.add_argument("--keep-stutters", action=argparse.BooleanOptionalAction, default=True, help="do not collapse repeated words (default on)")
-    ap.add_argument("--models-dir", default=os.environ.get("VIDSCRIBE_MODELS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "models"), help="folder with the two model files (default: models/ next to this script, or $VIDSCRIBE_MODELS)")
+    ap.add_argument("--models-dir", default=os.environ.get("VIDSCRIBE_MODELS") or os.path.join(os.path.expanduser("~"), ".cache", "vidscribe", "models"), help="folder with the two model files (default: $VIDSCRIBE_MODELS, else ~/.cache/vidscribe/models)")
     ap.add_argument("--he-model", default="ivrit-turbo.bin")
     ap.add_argument("--en-model", default="large-v3.bin")
     ap.add_argument("--whisper-bin")

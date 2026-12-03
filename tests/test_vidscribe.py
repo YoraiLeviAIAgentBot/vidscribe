@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests with fake whisper JSON. No network, no model. Run: python3 test_vidscribe.py"""
 import math, os, sys, unittest
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts"))
 import vidscribe as v
 
 

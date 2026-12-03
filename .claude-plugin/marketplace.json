@@ -1,0 +1,15 @@
+{
+  "name": "vidscribe",
+  "description": "Screen recordings with Hebrew/English speech -> word-timed text + frames that Claude Code reads. Runs locally with whisper.cpp.",
+  "owner": {
+    "name": "YoraiLeviAIAgentBot",
+    "url": "https://github.com/YoraiLeviAIAgentBot"
+  },
+  "plugins": [
+    {
+      "name": "vidscribe",
+      "source": "./",
+      "description": "Turn a screen video with Hebrew, English or mixed speech into timed text and frames for Claude."
+    }
+  ]
+}
