@@ -15,6 +15,7 @@ The user records the screen while talking and wants you to understand the speech
    - If it says a model is missing: ask the user (about 4.7 GB), then download into `${VIDSCRIBE_MODELS:-$HOME/Library/Application Support/vidscribe/models}` (Linux: `~/.local/share/vidscribe/models`; the error message prints the exact path):
      `curl -L -o ivrit-turbo.bin https://huggingface.co/ivrit-ai/whisper-large-v3-turbo-ggml/resolve/main/ggml-model.bin` and
      `curl -L -o large-v3.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin`.
+   - Feelings, tone, mood or emotion asked about: add `--emotion`. If it says the emotion layer is missing, ask the user, then run `pip install torch torchaudio funasr modelscope` (the model, about 1.9 GB, downloads on first run into `<models folder>/emotion`).
 2. Read `<video name>_vidscribe/bundle.md`.
 3. For each time window, Read the frame file it names. The paths are relative to the bundle folder.
 4. Each window has two texts of the same speech. [HE] came from the Hebrew model. [EN] came from the English model. The marked one scored better. The other one may still be right for some words.
@@ -22,3 +23,10 @@ The user records the screen while talking and wants you to understand the speech
 6. Mark every guess with `(?)`. Never fill a gap silently.
 7. Keep stutters and repeats when the user asked for them. Exact times per word are in `transcript.json` (tokens with t0, t1, p).
 8. Answer the user's task, quoting times as mm:ss.
+
+## Tone (only with --emotion)
+Each window with speech gets a line `tone: <label> (<score>)` from a speech-emotion model (emotion2vec+ large; labels angry, disgusted, fearful, happy, neutral, sad, surprised, other, unknown). `transcript.json` has the top 3 per piece.
+- Treat tone as a hint with a score, never a fact. Low scores (under about 0.5) mean unsure.
+- Combine it with the words: judge the sentiment of the text yourself, then say where tone and words disagree (for example calm voice, angry words) and mark it as worth a look.
+- Tone models are weaker on subtle emotion and were trained mostly on acted speech. Hebrew accuracy is not validated. Say so when the answer depends on it.
+- A tone is for a whole speech piece (2 to 30 s), so one window can show a piece that began earlier.

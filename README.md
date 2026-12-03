@@ -15,6 +15,12 @@ Then say: "Use vidscribe on my_recording.mov and tell me what I did." On first u
 - One frame every 5 seconds (`--step`). Stutters are kept (`--no-keep-stutters` to clean them).
 - Output: `<video>_vidscribe/bundle.md` (each frame with the words said in that window), `transcript.json`, `frames/`.
 
+## Optional: voice tone (`--emotion`)
+Adds a line `tone: <label> (<score>)` per speech piece to `bundle.md`, and label, score and top 3 to `transcript.json`. Local, nothing uploaded.
+- Install: `pip install torch torchaudio funasr modelscope`. Model: [emotion2vec+ large](https://huggingface.co/emotion2vec/emotion2vec_plus_large) (about 300M parameters, about 1.9 GB download on first use, kept in `<models folder>/emotion`), run through [FunASR](https://github.com/modelscope/FunASR) `AutoModel` on 16 kHz audio. 9 labels: angry, disgusted, fearful, happy, neutral, other, sad, surprised, unknown. Code: [emotion2vec](https://github.com/ddlBoJack/emotion2vec) (MIT; check the model license on the model card).
+- Speed and Apple Silicon: measured on Linux CPU: about 1.4 s per 4 s of speech (8 s clip, 2 pieces; the first run also downloads the model). Not yet measured on a Mac. The model card does not mention Apple Silicon; PyTorch runs on the Mac CPU.
+- Honesty: tone is a hint. Models like this are weaker on subtle emotion and mostly trained on acted speech. Hebrew accuracy has not been validated; measure it on your own recordings before you trust it.
+
 ## Without the plugin
 `python3 scripts/vidscribe.py my_recording.mov`. Models folder: `$VIDSCRIBE_MODELS`, else macOS `~/Library/Application Support/vidscribe/models` (Linux `~/.local/share/vidscribe/models`), or `--models-dir`. Downloaded once, kept until you delete it.
 

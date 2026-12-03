@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """vidscribe: screen video -> frames + two timed transcripts (Hebrew model, English model) for Claude Code.
-Python 3 stdlib only. Needs ffmpeg and whisper.cpp (whisper-cli). See README.md."""
+Python 3 stdlib only (the optional --emotion layer needs funasr + torch, imported only then). Needs ffmpeg and whisper.cpp (whisper-cli). See README.md."""
 import argparse, json, math, os, re, shutil, subprocess, sys
 
 MARGIN = 0.3  # Hebrew wins when its avg logprob beats English by this much
@@ -157,6 +157,31 @@ def window_text(p, model, a, b, keep=True):
     return clean(" ".join(w for t0, w in words if a <= t0 < b and w), keep)
 
 
+EMO_INSTALL = "pip install torch torchaudio funasr modelscope"
+EMO_MODEL = "iic/emotion2vec_plus_large"
+
+
+def tone_from_result(res):
+    """FunASR emotion2vec+ result ([{'labels': ['生气/angry', ...], 'scores': [...]}]) -> {label, score, top3}. Labels are 'chinese/english'; keep the English part."""
+    r = res[0] if isinstance(res, list) else res
+    pairs = sorted(((str(l).split("/")[-1], float(s)) for l, s in zip(r["labels"], r["scores"])), key=lambda x: -x[1])
+    top = [{"label": l, "score": round(s, 3)} for l, s in pairs[:3]]
+    return {"label": top[0]["label"], "score": top[0]["score"], "top3": top}
+
+
+def load_emotion(models_dir, model=EMO_MODEL):
+    """Heavy import happens here only. Returns f(wav_path) -> tone dict. Model files are kept in <models_dir>/emotion (ModelScope cache redirected there)."""
+    cache = os.path.join(models_dir, "emotion")
+    os.makedirs(cache, exist_ok=True)
+    os.environ.setdefault("MODELSCOPE_CACHE", cache)
+    try:
+        from funasr import AutoModel
+    except ImportError:
+        die(f"--emotion needs the optional emotion layer. Run: {EMO_INSTALL}")
+    m = AutoModel(model=model, disable_update=True)
+    return lambda wav: tone_from_result(m.generate(wav, granularity="utterance", extract_embedding=False))
+
+
 def build_bundle(pieces, frames, step, duration, keep=True):
     """Markdown: per time window of `step` seconds: frame, then only the words spoken in that window
     (chosen text marked by model, then the other model's text). The full piece text stays in transcript.json."""
@@ -178,6 +203,8 @@ def build_bundle(pieces, frames, step, duration, keep=True):
             n += 1
             L.append(f"- [{ch.upper()}] {tc or '(no speech)'}")
             L.append(f"  - other [{other.upper()}]: {to or '(empty)'}")
+            if p.get("tone"):
+                L.append(f"  - tone: {p['tone']['label']} ({p['tone']['score']:.2f})")
         if not n:
             L.append("- (no speech)")
         L.append("")
@@ -202,6 +229,7 @@ def main(argv=None):
     ap.add_argument("--whisper-bin")
     ap.add_argument("--out", help="output folder (default: <video name>_vidscribe next to the video)")
     ap.add_argument("--prompt", help="product names and terms, helps spelling")
+    ap.add_argument("--emotion", action="store_true", help="optional: speech-emotion model (emotion2vec+ large) on each piece; adds a tone line per window. Needs: " + EMO_INSTALL)
     ap.add_argument("--margin", type=float, default=MARGIN)
     a = ap.parse_args(argv)
     if not os.path.isfile(a.video):
@@ -209,6 +237,7 @@ def main(argv=None):
     if not shutil.which("ffmpeg"):
         die("ffmpeg not found. Run: brew install ffmpeg")
     wb = find_whisper(a.whisper_bin)
+    emo = load_emotion(a.models_dir) if a.emotion else None
     mh, me = os.path.join(a.models_dir, a.he_model), os.path.join(a.models_dir, a.en_model)
     for m in (mh, me):
         if not os.path.isfile(m):
@@ -232,6 +261,8 @@ def main(argv=None):
         pieces.append({"start": s, "end": e, "chosen": ch, "why": why,
                        "text": {"en": clean(en["text"], a.keep_stutters), "he": clean(he["text"], a.keep_stutters)},
                        "tokens": {"en": en["tokens"], "he": he["tokens"]}})
+        if emo and (pieces[-1]["text"]["en"] or pieces[-1]["text"]["he"]):
+            pieces[-1]["tone"] = emo(pw)
         print(f"piece {i + 1}/{len(pcs)} {mmss(s)}-{mmss(e)} -> {ch}", file=sys.stderr)
     r = run(["ffmpeg", "-y", "-i", a.video, "-vf", f"fps=1/{a.step},scale=1280:-2", "-q:v", "3", os.path.join(out, "frames", "f_%04d.jpg")])
     if r.returncode:

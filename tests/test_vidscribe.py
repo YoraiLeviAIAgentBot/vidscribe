@@ -87,6 +87,25 @@ class T(unittest.TestCase):
         self.assertIn("other [EN]: shalom", md)
         self.assertIn("(no speech)", md)
 
+    def test_tone_from_result(self):
+        res = [{"labels": ["生气/angry", "开心/happy", "中立/neutral"], "scores": [0.1, 0.2, 0.7]}]
+        t = v.tone_from_result(res)
+        self.assertEqual(t["label"], "neutral")
+        self.assertEqual([x["label"] for x in t["top3"]], ["neutral", "happy", "angry"])
+
+    def test_tone_in_bundle_per_window(self):
+        tone = {"label": "happy", "score": 0.81, "top3": []}
+        pc = [{"start": 0, "end": 4, "chosen": "en", "text": {"he": "", "en": "hello"}, "tone": tone},
+              {"start": 6, "end": 9, "chosen": "en", "text": {"he": "", "en": "bye"}}]
+        md = v.build_bundle(pc, ["f1", "f2"], 5, 10)
+        first, second = md.split("## [00:05")
+        self.assertIn("tone: happy (0.81)", first)
+        self.assertNotIn("tone:", second)
+
+    def test_no_tone_without_flag(self):
+        pc = [{"start": 0, "end": 4, "chosen": "en", "text": {"he": "", "en": "hello"}}]
+        self.assertNotIn("tone:", v.build_bundle(pc, ["f1"], 5, 5))
+
 
 if __name__ == "__main__":
     unittest.main()
