@@ -3,7 +3,7 @@
 Python 3 stdlib only (the optional --emotion layer needs funasr + torch, imported only then). Needs ffmpeg and whisper.cpp (whisper-cli). See README.md."""
 import argparse, json, math, os, re, shutil, subprocess, sys
 
-MARGIN = 0.3  # Hebrew wins when its avg logprob beats English by this much
+MARGIN = 0.02  # Hebrew wins when its mean token log(p) is at most this far below English (whisper-cli scale)
 HALLUCINATIONS = re.compile(r"(thank(s| you) for watching|subscribe|subtitles? by|amara\.org|תודה שצפיתם|כתוביות)", re.I)
 
 
@@ -35,7 +35,7 @@ def is_loop(text):
 
 
 HEB = re.compile(r"[\u0590-\u05FF]")
-SAME_MARGIN = 0.02
+SAME_MARGIN = MARGIN
 
 
 def pick(en, he, margin=SAME_MARGIN):
@@ -189,7 +189,8 @@ def build_bundle(pieces, frames, step, duration, keep=True):
          "[HE] = Hebrew model won this piece (English words may be wrong). [EN] = English model won (Hebrew may be wrong).",
          "The speech may mix Hebrew and English. Both texts are shown. Build the true words from both and the screen. Mark guesses.", ""]
     for i, fr in enumerate(frames):
-        a, b = i * step, min((i + 1) * step, duration)
+        a = i * step
+        b = (i + 1) * step if a >= duration else min((i + 1) * step, duration)  # video longer than audio: never an end before the start
         L.append(f"## [{mmss(a)}-{mmss(b)}] frame: {fr}")
         n = 0
         for p in pieces:
@@ -231,7 +232,7 @@ def main(argv=None):
     ap.add_argument("--out", help="output folder (default: <video name>_vidscribe next to the video)")
     ap.add_argument("--prompt", help="product names and terms, helps spelling")
     ap.add_argument("--emotion", action="store_true", help="optional: speech-emotion model (emotion2vec+ large) on each piece; adds a tone line per window. Needs: " + EMO_INSTALL)
-    ap.add_argument("--margin", type=float, default=MARGIN)
+    ap.add_argument("--margin", type=float, default=MARGIN, help="Hebrew model wins unless English scores better by more than this (mean token log-prob)")
     a = ap.parse_args(argv)
     if not os.path.isfile(a.video):
         die(f"video not found: {a.video}")

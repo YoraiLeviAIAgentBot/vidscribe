@@ -29,6 +29,19 @@ class T(unittest.TestCase):
         self.assertEqual(v.pick({"segments": [{"start": 0, "end": 3, "avg_logprob": -0.11}], "text": "x"},
                                 {"segments": [{"start": 0, "end": 3, "avg_logprob": -0.05}], "text": "שלום"})[0], "he")
 
+    def test_cli_default_margin_is_pick_scale(self):
+        # defect 2 (12-03 real run): main passed the old 0.3 call-code margin; the CLI default must equal the pick scale
+        import argparse
+        self.assertEqual(v.MARGIN, v.SAME_MARGIN)
+        self.assertLess(v.MARGIN, 0.1)
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "vidscribe.py"), encoding="utf-8").read()
+        self.assertIn("default=MARGIN", src)
+
+    def test_en_better_by_more_than_default_margin_wins_en(self):
+        en = {"segments": [{"start": 0, "end": 3, "avg_logprob": -0.05}], "text": "hello"}
+        he = {"segments": [{"start": 0, "end": 3, "avg_logprob": -0.30}], "text": "hello"}
+        self.assertEqual(v.pick(en, he, v.MARGIN)[0], "en")
+
     def test_hebrew_letters_never_lost(self):
         en = {"segments": [{"start": 0, "end": 3, "avg_logprob": -0.1}], "text": "hello"}
         he = {"segments": [{"start": 0, "end": 3, "avg_logprob": -0.5}], "text": "שלום"}
@@ -86,6 +99,11 @@ class T(unittest.TestCase):
         self.assertIn("[HE] שלום", md)
         self.assertIn("other [EN]: shalom", md)
         self.assertIn("(no speech)", md)
+
+    def test_frames_past_audio_end_have_sane_window(self):
+        md = v.build_bundle([], ["f1", "f2", "f3"], 5, 6)
+        self.assertNotIn("[00:10-00:06]", md)
+        self.assertIn("## [00:10-00:15] frame: f3", md)
 
     def test_tone_from_result(self):
         res = [{"labels": ["生气/angry", "开心/happy", "中立/neutral"], "scores": [0.1, 0.2, 0.7]}]
